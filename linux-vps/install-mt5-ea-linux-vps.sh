@@ -7,8 +7,22 @@
 # MT5 is a Windows program: on Linux it runs under Wine (no native port).
 # This script does NOT contain any broker login or password.
 # You type your MT5 login yourself later, inside the MT5 window (via VNC).
+# v1.1 fixes: (1) VNC password is asked ONCE at the start (read -s) and
+# stored non-interactively - the old step 5 hung forever at an invisible
+# interactive password prompt; (2) wineboot is run as "wine64 wineboot"
+# because plain "wineboot" is not on PATH with wine64/wine32-only installs.
 # ============================================================================
 set -euo pipefail
+
+# --- VNC password: ask once, up front, with a visible prompt ---
+if [ -z "${VNC_PASS:-}" ]; then
+  echo "Set a VNC password now (to connect to the VPS desktop later, min 6 characters)."
+  echo "This is NOT your MT5 password - it is a new password you choose for VNC."
+  read -r -s -p "VNC password: " VNC_PASS; echo
+  read -r -s -p "VNC password (again): " VNC_PASS2; echo
+  [ "$VNC_PASS" = "$VNC_PASS2" ] || { echo "ERROR: passwords do not match. Run the script again."; exit 1; }
+  [ "${#VNC_PASS}" -ge 6 ] || { echo "ERROR: password too short (min 6 characters). Run the script again."; exit 1; }
+fi
 
 # --- copy-ea mode: copy staged EA files into the installed MT5 ---
 if [ "${1:-}" = "--copy-ea" ]; then
@@ -67,18 +81,26 @@ mkdir -p "$MT5_HOME/mt5-setup" "$EA_DIR"
 chown -R "$MT5_USER:$MT5_USER" "$MT5_HOME/mt5-setup" "$EA_DIR"
 curl -L -o "$MT5_HOME/mt5-setup/mt5setup.exe" "$MT5_SETUP_URL"
 chown "$MT5_USER:$MT5_USER" "$MT5_HOME/mt5-setup/mt5setup.exe"
-sudo -u "$MT5_USER" xvfb-run -a wineboot --init || true
-echo "Wine prefix ready: $WINEPREFIX"
+# v1.1: "wineboot" alone is not on PATH (wine64/wine32-only install),
+# so run it through wine64. Not fatal if it fails: Wine creates the
+# prefix automatically the first time any wine program runs.
+if sudo -u "$MT5_USER" xvfb-run -a wine64 wineboot --init; then
+  echo "Wine prefix initialized."
+else
+  echo "NOTE: wineboot init did not run; the prefix will be created on first wine run."
+fi
+if [ -d "$WINEPREFIX/drive_c/windows" ]; then echo "Prefix OK: $WINEPREFIX"; else echo "NOTE: prefix not created yet (normal - created on first wine run)."; fi
 
 echo "=== [5/7] Start virtual display + VNC (for first-time GUI setup) ==="
-# VNC password: you set it now (used only to reach this VPS desktop).
-x11vnc -storepasswd /etc/x11vnc.pass 2>/dev/null || sudo -u "$MT5_USER" x11vnc -storepasswd "$MT5_HOME/.vnc/passwd"
+# v1.1: store the VNC password NON-interactively (password was asked
+# once at the top of this script). Never hangs on a hidden prompt.
+x11vnc -storepasswd "$VNC_PASS" /etc/x11vnc.pass
+unset VNC_PASS VNC_PASS2
 pkill Xvfb 2>/dev/null || true
 Xvfb :99 -screen 0 1280x800x16 >/var/log/xvfb.log 2>&1 &
 sleep 2
 DISPLAY=:99 sudo -u "$MT5_USER" openbox >/var/log/openbox.log 2>&1 &
-DISPLAY=:99 x11vnc -rfbport 5900 -forever -shared -o /var/log/x11vnc.log -passwdfile /etc/x11vnc.pass 2>/dev/null \
-  || DISPLAY=:99 sudo -u "$MT5_USER" x11vnc -rfbport 5900 -forever -shared -o "$MT5_HOME/.vnc/x11vnc.log" -passwdfile "$MT5_HOME/.vnc/passwd" &
+DISPLAY=:99 x11vnc -rfbport 5900 -forever -shared -o /var/log/x11vnc.log -passwdfile /etc/x11vnc.pass &
 sleep 2
 echo "VNC is listening on port 5900. Connect with a VNC client (or SSH tunnel)."
 
