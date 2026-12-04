@@ -1,0 +1,25 @@
+# MT5 + Gold M1 TrendRider EA - systemd service (Linux VPS, headless)
+# Install: sudo cp mt5-ea.service /etc/systemd/system/
+#          sudo systemctl daemon-reload
+#          sudo systemctl enable --now mt5-ea.service
+# Edit User= and WINEPREFIX= to match your VPS user before enabling.
+# The service restarts MT5 if it crashes, but it does NOT log you in:
+# first login must be done once over VNC (password saved in MT5).
+[Unit]
+Description=MetaTrader 5 + Gold M1 TrendRider EA (Wine, headless)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Environment=WINEPREFIX=/root/.wine-mt5
+Environment=WINEARCH=win64
+ExecStart=/usr/local/bin/start-mt5-ea.sh
+Restart=on-failure
+RestartSec=30
+StartLimitBurst=5
+StartLimitIntervalSec=600
+
+[Install]
+WantedBy=multi-user.target
